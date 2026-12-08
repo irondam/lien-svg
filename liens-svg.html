@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Lier un SVG</title>
+<meta name="claude:search" content="Outil pour ajouter des liens cliquables dans un fichier SVG. On charge un SVG exporté d'Illustrator, on colle une liste de liens copiée depuis Excel avec numéros de département, puis on clique sur chaque objet et on choisit son lien dans une liste filtrable. Le SVG lié se télécharge avec info-bulles, identifiants et contour au survol. Panneau latéral façon légende de carte à côté du dessin.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE: calme, outil de travail, consignes courtes
+   IDEA: une carte d'arpentage — le dessin au centre, la liste des liens comme légende en marge
+   PICTURE: le SVG lui-même, grand, avec l'objet survolé surligné en magenta et les objets liés en bleu
+   COLOUR and TYPE: terre #fbfbf2, encre #13242e, magenta #d6127e pour le lien en cours, mer #bfe3ee ; Overpass
+   LAYOUT: légende 340px à gauche, dessin à droite ; empilé sous 760px */
+:root{color-scheme:light dark;--bg:light-dark(#fbfbf2,#0d1c24);--ink:light-dark(#13242e,#e6eef0);--mute:light-dark(#5b6b73,#93a7ae);--line:light-dark(#d9d6c4,#24404c);--sea:light-dark(#bfe3ee,#123542);--mag:#d6127e;--done:light-dark(#1d7f9e,#5cc3e0);--panel:light-dark(#ffffff,#112630)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Overpass,system-ui,sans-serif;overflow-x:clip}
+button,select,textarea,input{font:inherit;color:inherit}
+button{min-height:44px;padding:0 16px;border-radius:8px;border:1px solid var(--line);background:var(--panel);cursor:pointer;font-weight:600}
+button:hover{border-color:var(--ink)}button:focus-visible,select:focus-visible,textarea:focus-visible,input:focus-visible{outline:3px solid var(--mag);outline-offset:2px}
+.pri{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+header{padding:18px max(3vw,16px) 14px;border-bottom:1px solid var(--line);display:flex;flex-wrap:wrap;gap:6px 24px;align-items:baseline}
+h1{font-size:32px;line-height:1.05;margin:0;font-weight:800}
+header p{margin:0;color:var(--mute);max-width:70ch}
+</style>
+<header>
+  <h1>Lier un SVG</h1>
+  <p>Charge ton SVG, colle tes liens depuis Excel, puis clique sur un objet et choisis son lien dans la liste qui s'ouvre : tape quelques lettres pour le trouver.</p>
+</header>
+
+<style>
+main{display:grid;grid-template-columns:340px minmax(0,1fr);min-height:calc(100vh - 90px)}
+aside{border-right:1px solid var(--line);padding:18px max(2vw,16px);display:flex;flex-direction:column;gap:18px;background:var(--panel)}
+h2{font-size:13px;font-weight:800;margin:0 0 6px;color:var(--mute)}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+textarea{width:100%;min-height:96px;font-size:14px;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);resize:vertical}
+select{min-height:44px;padding:0 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);font-size:16px;width:100%}
+label.ck{display:flex;gap:8px;align-items:center;font-size:15px;min-height:32px}
+label.ck input{width:20px;height:20px;accent-color:var(--mag)}
+.hint{font-size:13px;color:var(--mute);margin:6px 0 0}
+#prog{font-weight:800;font-size:15px}
+#list{list-style:none;margin:0;padding:0;max-height:38vh;overflow:auto;border:1px solid var(--line);border-radius:8px}
+#list li button{all:unset;box-sizing:border-box;display:grid;grid-template-columns:2.2em minmax(0,1fr) auto;gap:8px;width:100%;padding:8px 10px;border-bottom:1px solid var(--line);cursor:pointer;font-size:14px;line-height:1.3}
+#list li button:focus-visible{outline:3px solid var(--mag);outline-offset:-3px}
+#list .n{color:var(--mute);text-align:right;font-variant-numeric:tabular-nums}
+#list .u{display:block;color:var(--mute);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#list .c{font-size:13px;font-weight:800;color:var(--done);white-space:nowrap}
+#list .cur button{background:var(--mag);color:#fff}
+#list .cur .n,#list .cur .u,#list .cur .c{color:#fff}
+#list:empty::before{content:"Aucun lien pour l'instant.";display:block;padding:12px;color:var(--mute);font-size:14px}
+#status{min-height:1.5em;font-size:14px;font-weight:600}
+#out{width:100%;min-height:140px;font:12px/1.4 ui-monospace,monospace}
+#stage{position:relative;padding:clamp(16px,3vw,40px);display:grid;place-items:center;background:
+  linear-gradient(var(--sea) 1px,transparent 1px) 0 0/40px 40px,linear-gradient(90deg,var(--sea) 1px,transparent 1px) 0 0/40px 40px}
+#stage svg{width:100%;height:auto;max-height:calc(100vh - 170px);background:#fff;box-shadow:0 1px 0 var(--line),0 10px 30px -14px rgba(19,36,46,.45);cursor:crosshair}
+#stage .ed-h{filter:drop-shadow(0 0 1.5px var(--mag)) drop-shadow(0 0 1.5px var(--mag));opacity:.85}
+#stage [data-ed-a]>*{filter:drop-shadow(0 0 1.2px var(--done)) drop-shadow(0 0 1.2px var(--done))}
+#stage [data-ed-a]>.ed-h{filter:drop-shadow(0 0 1.5px var(--mag)) drop-shadow(0 0 1.5px var(--mag))}
+#stage.drag{outline:4px dashed var(--mag);outline-offset:-12px}
+#stage .ed-sel,#stage [data-ed-a]>.ed-sel{filter:drop-shadow(0 0 2.5px var(--mag)) drop-shadow(0 0 2.5px var(--mag))}
+#picker{position:absolute;z-index:5;width:min(320px,calc(100% - 24px));background:var(--panel);border:1px solid var(--line);border-radius:10px;box-shadow:0 14px 40px -12px rgba(19,36,46,.55);padding:10px;cursor:default}
+#picker[hidden]{display:none}
+#picker input{width:100%;min-height:44px;font-size:16px;padding:0 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
+#picker .now{font-size:13px;color:var(--mute);margin:8px 2px 0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#plist{list-style:none;margin:8px 0 0;padding:0;max-height:260px;overflow:auto}
+#plist button{all:unset;box-sizing:border-box;display:grid;grid-template-columns:2.2em minmax(0,1fr) auto;gap:8px;width:100%;padding:8px;border-radius:6px;cursor:pointer;font-size:14px;line-height:1.3}
+#plist .n{color:var(--mute);text-align:right;font-variant-numeric:tabular-nums}
+#plist .u{display:block;color:var(--mute);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#plist .c{font-size:13px;font-weight:800;color:var(--done)}
+#plist .on button{background:var(--mag);color:#fff}#plist .on .n,#plist .on .u,#plist .on .c{color:#fff}
+#plist:empty::before{content:"Aucun lien ne correspond.";display:block;padding:8px;color:var(--mute);font-size:14px}
+#picker .row{margin-top:8px}#picker .row button{min-height:36px;font-size:14px}
+#tip{position:absolute;left:12px;bottom:12px;right:12px;font-size:13px;color:var(--mute);text-align:center;pointer-events:none}
+@media(max-width:760px){main{grid-template-columns:minmax(0,1fr)}aside{border-right:0;border-bottom:1px solid var(--line)}#stage{order:-1;min-height:300px}#stage svg{max-height:60vh}#list{max-height:30vh}}
+</style>
+<main>
+  <aside>
+    <section>
+      <h2>1. Le SVG</h2>
+      <div class="row">
+        <button class="pri" id="pick" type="button">Charger un SVG</button>
+        <input type="file" id="file" accept=".svg,image/svg+xml" hidden>
+        <span id="fname" class="hint" style="margin:0"></span>
+      </div>
+      <p class="hint">Exporté depuis Illustrator (Exporter sous → SVG). Tu peux aussi le glisser sur le dessin.</p>
+    </section>
+
+    <section>
+      <h2>2. Les liens</h2>
+      <textarea id="paste" spellcheck="false" placeholder="Colle ici les colonnes de l'Excel : libellé et URL, une ligne par lien."></textarea>
+      <p class="hint">Colle le libellé et l'URL. Le numéro de département (86, 2A, 971…) est repéré dans le libellé ; une colonne à part marche aussi. Les lignes sans URL, comme les en-têtes, sont ignorées.</p>
+    </section>
+
+    <section>
+      <div class="row" style="justify-content:space-between"><h2 style="margin:0">Liste</h2><span id="prog"></span></div>
+      <ul id="list"></ul>
+      <p class="hint" id="nodep"></p>
+    </section>
+
+    <section>
+      <h2>3. Réglages</h2>
+      <select id="mode" aria-label="Ce qui reçoit le lien au clic">
+        <option value="o">Lier l'objet cliqué</option>
+        <option value="g" selected>Lier son groupe parent</option>
+      </select>
+      <label class="ck"><input type="checkbox" id="ttl" checked> Ajouter le libellé en info-bulle (title)</label>
+      <label class="ck"><input type="checkbox" id="blank" checked> Ouvrir dans un nouvel onglet</label>
+      <label class="ck"><input type="checkbox" id="hover" checked> Contour au survol et au focus clavier</label>
+      <label class="ck"><input type="color" id="hc" value="#000000" style="width:44px;height:32px;padding:0;border:1px solid var(--line);border-radius:6px;background:none"> Couleur du contour</label>
+      <label class="ck"><input type="checkbox" id="seq"> Enchaîner dans l'ordre de la liste (sans choisir)</label>
+      <p class="hint">Entrée valide, ↑ ↓ pour se déplacer, Échap ferme. Option/Alt + clic retire un lien. Cmd/Ctrl + Z annule.</p>
+    </section>
+
+    <section class="row"><button type="button" id="undo">Annuler</button></section>
+
+    <section class="row">
+      <button type="button" class="pri" id="save">Télécharger le SVG</button>
+      <button type="button" id="copy">Copier le code</button>
+    </section>
+    <div id="status" role="status"></div>
+    <details id="outbox" hidden><summary>Code SVG</summary><textarea id="out" readonly></textarea></details>
+    <p class="hint">Sur la page web, insère le SVG directement dans le HTML (ou avec &lt;object&gt;) : dans une balise &lt;img&gt;, les liens ne sont pas cliquables.</p>
+  </aside>
+
+  <div id="stage" aria-label="Dessin : clique sur un objet pour lui donner le lien en cours"><div id="picker" hidden><input id="pq" type="search" placeholder="Chercher un lien…" aria-label="Chercher un lien" autocomplete="off"><p class="now" id="pnow"></p><ul id="plist"></ul><div class="row"><button type="button" id="prm" hidden>Retirer le lien</button><button type="button" id="pclose">Fermer</button></div></div><div id="tip">Exemple affiché — charge ton SVG pour commencer.</div></div>
+</main>
+
+<script>
+{
+const SVGNS='http://www.w3.org/2000/svg',XL='http://www.w3.org/1999/xlink';
+const $=s=>document.querySelector(s);
+const stage=$('#stage'),list=$('#list'),paste=$('#paste'),statusEl=$('#status');
+let svg=null,fname='visuel.svg',links=[],cur=0,hov=null,undo=[],dl=null;
+
+const DEMO=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360"><rect width="640" height="360" fill="#f4f1e8"/><text x="24" y="38" font-family="sans-serif" font-size="20" font-weight="bold" fill="#13242e">Départements (exemple)</text>`+
+ ['Vienne','Deux-Sèvres','Charente','Charente-Maritime','Haute-Vienne','Guadeloupe'].map((l,i)=>{const x=24+(i%3)*204,y=64+Math.floor(i/3)*146;return `<g id="zone-${i+1}"><rect x="${x}" y="${y}" width="188" height="128" rx="10" fill="${['#bfe3ee','#f7d3e3','#e7e2c6'][i%3]}" stroke="#13242e" stroke-width="2"/><text x="${x+94}" y="${y+72}" text-anchor="middle" font-family="sans-serif" font-size="18" fill="#13242e">${l}</text></g>`}).join('')+`</svg>`;
+const DEMO_LINKS='Libellé\tURL\n'+[['Atelier Canopé 86 – Poitiers','poitiers'],['Atelier Canopé 79 – Niort','niort'],['Atelier Canopé 16 – Angoulême','angouleme'],['Atelier Canopé 17 – La Rochelle','la-rochelle'],['Atelier Canopé 87 – Limoges','limoges'],['Atelier Canopé de la Guadeloupe (971)','guadeloupe']].map(([n,u])=>`${n}\thttps://example.com/${u}`).join('\n');
+
+const norm=s=>String(s||'').normalize('NFC').replace(/\s+/g,' ').trim().toLowerCase();
+const say=m=>{statusEl.textContent=m};
+const DEP=/^(0?[1-9]|[1-8]\d|9[0-5]|2[AB]|97[1-8]|98[4-9])$/i;
+const DEP2=/^(0[1-9]|[1-8]\d|9[0-5]|2[AB]|97[1-8]|98[4-9])$/i;
+function depFrom(t){
+  const p=t.match(/\(\s*(\d{2,3}|2[AB])\s*\)/i);
+  if(p&&DEP2.test(p[1]))return p[1].toUpperCase();
+  for(const m of t.matchAll(/(?<![\p{L}\d])(\d{2,3}|2[AB])(?![\p{L}\d])/giu))if(DEP2.test(m[1]))return m[1].toUpperCase();
+  return '';
+}
+const fixUrl=u=>/^www\./i.test(u)?'https://'+u:u;
+
+function parseLinks(){
+  links=[];
+  for(const line of paste.value.split(/\r?\n/)){
+    const cells=line.split(/\t|;/).map(c=>c.trim().replace(/^"|"$/g,'')).filter(Boolean);
+    const ui=cells.findIndex(c=>/^(https?:\/\/|www\.|mailto:|tel:|\/|#)/i.test(c));
+    if(ui<0)continue;
+    const di=cells.findIndex((c,i)=>i!==ui&&DEP.test(c));
+    const label=cells.filter((_,i)=>i!==ui&&i!==di).join(' · ');
+    const dep=di<0?depFrom(label):cells[di].toUpperCase().padStart(2,'0');
+    links.push({url:fixUrl(cells[ui]),dep,label});
+  }
+  if(cur>=links.length)cur=0;
+  try{localStorage.setItem('lier-svg-liens',paste.value)}catch(e){}
+  refresh();
+}
+
+function counts(){
+  const m=new Map();
+  if(svg)for(const a of svg.querySelectorAll('[data-ed-a]')){const h=a.getAttribute('href');m.set(h,(m.get(h)||0)+1)}
+  return m;
+}
+
+function refresh(){
+  const m=counts();
+  list.replaceChildren(...links.map((L,i)=>{
+    const li=document.createElement('li');if(i===cur)li.className='cur';
+    const b=document.createElement('button');b.type='button';
+    const n=document.createElement('span');n.className='n';n.textContent=L.dep||'—';if(!L.dep)n.title='Département introuvable dans le libellé';
+    const t=document.createElement('span');t.textContent=L.label||L.url;
+    const u=document.createElement('span');u.className='u';u.textContent=L.label?L.url:'';t.append(u);
+    const c=document.createElement('span');c.className='c';const k=m.get(L.url)||0;c.textContent=k?(k>1?k+' ✓':'✓'):'';
+    b.append(n,t,c);b.onclick=()=>{if(sel)assign(sel,i);else{cur=i;refresh()}};li.append(b);return li;
+  }));
+  const done=links.filter(L=>m.has(L.url)).length;
+  const nod=links.filter(L=>!L.dep).length;
+  $('#prog').textContent=links.length?`${done} / ${links.length} liés`:'';
+  $('#nodep').textContent=nod?`${nod} libellé(s) sans numéro de département repérable (marqués —).`:'';
+  list.querySelector('.cur')?.scrollIntoView({block:'nearest'});
+}
+
+function nextFree(from){
+  const m=counts();
+  for(let k=1;k<=links.length;k++){const j=(from+k)%links.length;if(!m.has(links[j].url))return j}
+  return Math.min(from+1,links.length-1);
+}
+
+function loadSVG(text,name){
+  const doc=new DOMParser().parseFromString(text,'image/svg+xml');
+  const r=doc.documentElement;
+  if(r.nodeName.toLowerCase()!=='svg'||doc.querySelector('parsererror')){say("Ce fichier n'est pas un SVG lisible.");return}
+  r.querySelectorAll('script,foreignObject').forEach(n=>n.remove());
+  r.querySelectorAll('*').forEach(n=>[...n.attributes].forEach(a=>{if(/^on/i.test(a.name))n.removeAttribute(a.name)}));
+  if(typeof closePicker==='function'&&sel)closePicker();
+  svg=document.importNode(r,true);
+  stage.querySelector('svg')?.remove();stage.prepend(svg);
+  fname=name;$('#fname').textContent=name;undo=[];hov=null;
+  refresh();
+}
+
+function pick(el){
+  if(!svg||!svg.contains(el)||el===svg||el.closest('defs,clipPath,mask'))return null;
+  let t=el.closest('text')||el;
+  if($('#mode').value==='g'){
+    let p=t.parentElement;if(p&&p.hasAttribute('data-ed-a'))p=p.parentElement;
+    const layer=p&&p.parentElement===svg&&p.children.length>3;
+    if(p&&p!==svg&&p.tagName.toLowerCase()==='g'&&!layer)t=p;
+  }
+  const anc=t.parentElement&&t.parentElement.closest('[data-ed-a]');
+  if(anc&&anc!==t.parentElement)t=kid(anc);
+  return t;
+}
+
+const isTtl=n=>n.nodeType===1&&n.hasAttribute('data-ed-t');
+const kid=a=>[...a.children].find(n=>!isTtl(n));
+const ttlOf=a=>{const t=[...a.children].find(isTtl);return t?t.textContent:''};
+function setHref(a,url,label,dep){
+  a.setAttribute('href',url);a.setAttribute('data-ed-a','1');
+  if(dep)a.setAttribute('data-departement',dep);else a.removeAttribute('data-departement');
+  let t=[...a.children].find(isTtl);
+  if(label){if(!t){t=document.createElementNS(SVGNS,'title');t.setAttribute('data-ed-t','1');a.prepend(t)}t.textContent=label}
+  else t?.remove();
+}
+function wrap(t,a){t.before(a);a.append(t)}
+function unwrap(a){a.before(...[...a.childNodes].filter(n=>!isTtl(n)));a.remove()}
+
+function link(t,L){
+  const p=t.parentElement;
+  if(p.hasAttribute('data-ed-a')){const old=p.getAttribute('href'),ol=ttlOf(p),od=p.getAttribute('data-departement')||'';setHref(p,L.url,L.label,L.dep);return{k:'re',a:p,old,ol,od}}
+  const inner=[...t.querySelectorAll('[data-ed-a]')].map(a=>({a,c:kid(a)}));
+  inner.forEach(o=>unwrap(o.a));
+  const a=document.createElementNS(SVGNS,'a');setHref(a,L.url,L.label,L.dep);wrap(t,a);
+  return{k:'wrap',a,inner};
+}
+function revert(op){
+  if(op.k==='re')setHref(op.a,op.old,op.ol,op.od);
+  else if(op.k==='wrap'){unwrap(op.a);op.inner.forEach(o=>wrap(o.c,o.a))}
+  else if(op.k==='un')wrap(op.t,op.a);
+  else if(op.k==='batch')[...op.ops].reverse().forEach(revert);
+}
+
+stage.addEventListener('pointermove',e=>{
+  const t=pick(e.target);
+  if(t!==hov){hov?.classList.remove('ed-h');hov=t;t?.classList.add('ed-h')}
+});
+stage.addEventListener('pointerleave',()=>{hov?.classList.remove('ed-h');hov=null});
+const picker=$('#picker'),pq=$('#pq'),plist=$('#plist');
+let sel=null,pidx=0,pitems=[];
+
+function unlink(t){
+  const a=t.parentElement;
+  if(a&&a.hasAttribute('data-ed-a')){undo.push({k:'un',a,t});unwrap(a);say('Lien retiré.');refresh()}
+}
+function assign(t,i){
+  const L=links[i];if(!t||!L)return;
+  undo.push(link(t,L));cur=i;
+  say(`Lien ${i+1} posé : ${L.label||L.url}`);
+  closePicker();refresh();
+}
+function closePicker(){picker.hidden=true;sel?.classList.remove('ed-sel');sel=null}
+function openPicker(t,e){
+  sel?.classList.remove('ed-sel');sel=t;t.classList.add('ed-sel');
+  const r=stage.getBoundingClientRect();
+  const a=t.parentElement,has=a&&a.hasAttribute('data-ed-a');
+  $('#pnow').textContent=has?'Lien actuel : '+(ttlOf(a)||a.getAttribute('href')):'Pas encore de lien';
+  $('#prm').hidden=!has;
+  picker.hidden=false;pq.value='';pidx=-1;renderPicker();
+  const w=picker.offsetWidth,h=picker.offsetHeight;
+  picker.style.left=Math.max(12,Math.min(e.clientX-r.left+12,r.width-w-12))+'px';
+  picker.style.top=Math.max(12,Math.min(e.clientY-r.top+12,r.height-h-12))+'px';
+  pq.focus({preventScroll:true});
+}
+function renderPicker(){
+  const q=norm(pq.value),m=counts();
+  pitems=links.map((L,i)=>({L,i})).filter(o=>!q||norm(o.L.dep+' '+o.L.label+' '+o.L.url).includes(q));
+  if(q)pitems.sort((a,b)=>(norm(b.L.dep)===q)-(norm(a.L.dep)===q));
+  if(pidx<0||pidx>=pitems.length){const f=pitems.findIndex(o=>!m.has(o.L.url));pidx=f<0?0:f}
+  plist.replaceChildren(...pitems.map((o,k)=>{
+    const li=document.createElement('li');if(k===pidx)li.className='on';
+    const b=document.createElement('button');b.type='button';
+    const n=document.createElement('span');n.className='n';n.textContent=o.L.dep||'—';
+    const t=document.createElement('span');t.textContent=o.L.label||o.L.url;
+    const u=document.createElement('span');u.className='u';u.textContent=o.L.label?o.L.url:'';t.append(u);
+    const c=document.createElement('span');c.className='c';c.textContent=m.has(o.L.url)?'✓':'';
+    b.append(n,t,c);b.onclick=()=>assign(sel,o.i);li.append(b);return li;
+  }));
+  plist.querySelector('.on')?.scrollIntoView({block:'nearest'});
+}
+pq.addEventListener('input',()=>{pidx=-1;renderPicker()});
+pq.addEventListener('keydown',e=>{
+  if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();pidx=Math.max(0,Math.min(pitems.length-1,pidx+(e.key==='ArrowDown'?1:-1)));renderPicker()}
+  else if(e.key==='Enter'){e.preventDefault();if(pitems[pidx])assign(sel,pitems[pidx].i)}
+});
+$('#prm').onclick=()=>{if(sel)unlink(sel);closePicker()};
+$('#pclose').onclick=closePicker;
+
+stage.addEventListener('click',e=>{
+  if(picker.contains(e.target))return;
+  e.preventDefault();
+  const t=pick(e.target);if(!t){closePicker();return}
+  if(e.altKey){closePicker();unlink(t);return}
+  if(!links.length){say("Colle d'abord tes liens dans la liste.");return}
+  if($('#seq').checked){assign(t,cur);cur=nextFree(cur);refresh();return}
+  openPicker(t,e);
+});
+
+
+function doUndo(){const op=undo.pop();if(!op){say('Rien à annuler.');return}revert(op);say('Annulé.');refresh()}
+$('#undo').onclick=doUndo;
+document.addEventListener('keydown',e=>{
+  if(e.key==='Escape'&&!picker.hidden){closePicker();return}
+  if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='z'&&!/textarea|input/i.test(e.target.tagName)){e.preventDefault();doUndo()}
+});
+
+function build(){
+  const c=svg.cloneNode(true),seen=new Set(),dups=new Set();
+  c.querySelectorAll('.ed-h,.ed-sel').forEach(n=>{n.classList.remove('ed-h','ed-sel');if(!n.getAttribute('class'))n.removeAttribute('class')});
+  c.querySelectorAll('[data-ed-t]').forEach(t=>{if($('#ttl').checked)t.removeAttribute('data-ed-t');else t.remove()});
+  c.querySelectorAll('[data-ed-a]').forEach(a=>{
+    a.removeAttribute('data-ed-a');
+    if($('#blank').checked)a.setAttribute('target','_blank');else a.removeAttribute('target');
+    const d=a.getAttribute('data-departement');
+    if(d){const id='dep-'+d.toLowerCase();if(seen.has(id))dups.add(d);else{seen.add(id);a.setAttribute('id',id)}}
+  });
+  if($('#hover').checked){
+    const vb=c.viewBox&&c.viewBox.baseVal,w=(vb&&vb.width)||parseFloat(c.getAttribute('width'))||800;
+    const k=Math.max(1,Math.round(w/300*10)/10),col=$('#hc').value;
+    const sh=[[k,0],[-k,0],[0,k],[0,-k]].map(([x,y])=>`drop-shadow(${x}px ${y}px 0 ${col})`).join(' ');
+    const s=document.createElementNS(SVGNS,'style');
+    s.textContent=`a{cursor:pointer}a:focus{outline:none}a:hover,a:focus-visible{filter:${sh}}`;
+    c.insertBefore(s,c.firstChild);
+  }
+  return{code:'<?xml version="1.0" encoding="UTF-8"?>\n'+new XMLSerializer().serializeToString(c),dups:[...dups]};
+}
+const dupMsg=d=>d.length?` Attention : département(s) lié(s) plusieurs fois (${d.join(', ')}) — l'id n'est posé que sur le premier.`:'';
+const outName=()=>fname.replace(/\.svg$/i,'')+'-liens.svg';
+
+$('#save').onclick=async()=>{
+  if(!svg)return;
+  const r=build();
+  if(dl){
+    try{await dl.save({filename:outName(),data:r.code});say('SVG enregistré : '+outName()+dupMsg(r.dups));return}
+    catch(err){if(err&&err.code==='declined')return}
+  }
+  try{
+    const url=URL.createObjectURL(new Blob([r.code],{type:'image/svg+xml'}));
+    const a=document.createElement('a');a.href=url;a.download=outName();document.body.append(a);a.click();a.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),4000);
+    say('Téléchargement lancé : '+outName()+'. Si rien ne se passe, utilise « Copier le code ».'+dupMsg(r.dups));
+  }catch(e){say('Téléchargement impossible ici : utilise « Copier le code ».')}
+};
+$('#copy').onclick=async()=>{
+  if(!svg)return;const r=build(),code=r.code;
+  try{await navigator.clipboard.writeText(code);say('Code copié : colle-le dans un fichier .svg.'+dupMsg(r.dups))}
+  catch(e){$('#outbox').hidden=false;$('#outbox').open=true;$('#out').value=code;$('#out').select();say('Copie bloquée : sélectionne le code ci-dessous.')}
+};
+
+$('#pick').onclick=()=>$('#file').click();
+const readFile=f=>{if(!f)return;f.text().then(t=>{loadSVG(t,f.name);$('#tip').textContent=''})};
+$('#file').onchange=e=>readFile(e.target.files[0]);
+stage.addEventListener('dragover',e=>{e.preventDefault();stage.classList.add('drag')});
+stage.addEventListener('dragleave',()=>stage.classList.remove('drag'));
+stage.addEventListener('drop',e=>{e.preventDefault();stage.classList.remove('drag');readFile(e.dataTransfer.files[0])});
+paste.addEventListener('input',parseLinks);
+
+let saved=null;try{saved=localStorage.getItem('lier-svg-liens')}catch(e){}
+paste.value=saved||DEMO_LINKS;
+loadSVG(DEMO,'exemple.svg');parseLinks();
+
+(async()=>{try{dl=window.claude&&await window.claude.use('downloads')}catch(e){dl=null}})();
+}
+</script>
+</body>
+</html>
