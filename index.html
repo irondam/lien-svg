@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Ajouter des liens sur un SVG</title>
+<title>Lier un SVG</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&display=swap" rel="stylesheet">
 <style>
@@ -25,8 +25,8 @@ h1{font-size:32px;line-height:1.05;margin:0;font-weight:800}
 header p{margin:0;color:var(--mute);max-width:70ch}
 </style>
 <header>
-  <h1>Ajouter des liens sur un SVG</h1>
-  <p>Chargez le SVG, collez les liens depuis Excel, puis cliquez sur un objet et choisissez le lien dans la liste qui s'ouvre : tapez quelques lettres pour le trouver.</p>
+  <h1>Lier un SVG</h1>
+  <p>Charge ton SVG, colle tes liens depuis Excel, puis clique sur un objet et choisis son lien dans la liste qui s'ouvre : tape quelques lettres pour le trouver.</p>
 </header>
 
 <style>
@@ -83,12 +83,13 @@ label.ck input{width:20px;height:20px;accent-color:var(--mag)}
         <input type="file" id="file" accept=".svg,image/svg+xml" hidden>
         <span id="fname" class="hint" style="margin:0"></span>
       </div>
+      <p class="hint">Exporté depuis Illustrator (Exporter sous : SVG). Tu peux aussi le glisser sur le dessin.</p>
     </section>
 
     <section>
       <h2>2. Les liens</h2>
       <textarea id="paste" spellcheck="false" placeholder="Colle ici les colonnes de l'Excel : libellé et URL, une ligne par lien."></textarea>
-      <p class="hint">Libellé et URL. Le numéro de département (86, 2A, 971…) est repéré dans le libellé. Les lignes sans URL, comme les en-têtes, sont ignorées.</p>
+      <p class="hint">Colle le libellé et l'URL. Le numéro de département (86, 2A, 971…) est repéré dans le libellé ; une colonne à part marche aussi. Les lignes sans URL, comme les en-têtes, sont ignorées.</p>
     </section>
 
     <section>
@@ -103,6 +104,13 @@ label.ck input{width:20px;height:20px;accent-color:var(--mag)}
         <option value="o">Lier l'objet cliqué</option>
         <option value="g" selected>Lier son groupe parent</option>
       </select>
+      <label for="order" class="hint" style="display:block;margin:12px 0 4px">Ordre de tabulation au clavier</label>
+      <select id="order">
+        <option value="liste" selected>Ordre de la liste Excel</option>
+        <option value="clic">Ordre dans lequel j'ai posé les liens</option>
+        <option value="svg">Ordre du SVG d'origine</option>
+      </select>
+      <p class="hint">Le navigateur suit l'ordre des liens dans le code : l'outil les réordonne à l'export. Si des objets liés se chevauchent, le dernier dans l'ordre passe au-dessus.</p>
       <label class="ck"><input type="checkbox" id="ttl" checked> Ajouter le libellé en info-bulle (title)</label>
       <label class="ck"><input type="checkbox" id="blank" checked> Ouvrir dans un nouvel onglet</label>
       <label class="ck"><input type="checkbox" id="hover" checked> Contour au survol et au focus clavier</label>
@@ -233,12 +241,13 @@ function setHref(a,url,label,dep){
 function wrap(t,a){t.before(a);a.append(t)}
 function unwrap(a){a.before(...[...a.childNodes].filter(n=>!isTtl(n)));a.remove()}
 
+let clickN=0;
 function link(t,L){
   const p=t.parentElement;
-  if(p.hasAttribute('data-ed-a')){const old=p.getAttribute('href'),ol=ttlOf(p),od=p.getAttribute('data-departement')||'';setHref(p,L.url,L.label,L.dep);return{k:'re',a:p,old,ol,od}}
+  if(p.hasAttribute('data-ed-a')){const old=p.getAttribute('href'),ol=ttlOf(p),od=p.getAttribute('data-departement')||'';setHref(p,L.url,L.label,L.dep);p.setAttribute('data-ed-o',++clickN);return{k:'re',a:p,old,ol,od}}
   const inner=[...t.querySelectorAll('[data-ed-a]')].map(a=>({a,c:kid(a)}));
   inner.forEach(o=>unwrap(o.a));
-  const a=document.createElementNS(SVGNS,'a');setHref(a,L.url,L.label,L.dep);wrap(t,a);
+  const a=document.createElementNS(SVGNS,'a');setHref(a,L.url,L.label,L.dep);a.setAttribute('data-ed-o',++clickN);wrap(t,a);
   return{k:'wrap',a,inner};
 }
 function revert(op){
@@ -323,10 +332,11 @@ document.addEventListener('keydown',e=>{
 
 function build(){
   const c=svg.cloneNode(true),seen=new Set(),dups=new Set();
+  const ng=reorder(c,$('#order').value);
   c.querySelectorAll('.ed-h,.ed-sel').forEach(n=>{n.classList.remove('ed-h','ed-sel');if(!n.getAttribute('class'))n.removeAttribute('class')});
   c.querySelectorAll('[data-ed-t]').forEach(t=>{if($('#ttl').checked)t.removeAttribute('data-ed-t');else t.remove()});
   c.querySelectorAll('[data-ed-a]').forEach(a=>{
-    a.removeAttribute('data-ed-a');
+    a.removeAttribute('data-ed-a');a.removeAttribute('data-ed-o');
     if($('#blank').checked)a.setAttribute('target','_blank');else a.removeAttribute('target');
     const d=a.getAttribute('data-departement');
     if(d){const id='dep-'+d.toLowerCase();if(seen.has(id))dups.add(d);else{seen.add(id);a.setAttribute('id',id)}}
@@ -339,8 +349,22 @@ function build(){
     s.textContent=`a{cursor:pointer}a:focus{outline:none}a:hover,a:focus-visible{filter:${sh}}`;
     c.insertBefore(s,c.firstChild);
   }
-  return{code:'<?xml version="1.0" encoding="UTF-8"?>\n'+new XMLSerializer().serializeToString(c),dups:[...dups]};
+  return{code:'<?xml version="1.0" encoding="UTF-8"?>\n'+new XMLSerializer().serializeToString(c),dups:[...dups],ng};
 }
+function reorder(c,mode){
+  if(mode==='svg')return 0;
+  const idx=new Map(links.map((L,i)=>[L.url,i]));
+  const key=a=>mode==='clic'?+(a.getAttribute('data-ed-o')||0):(idx.has(a.getAttribute('href'))?idx.get(a.getAttribute('href')):1e9);
+  const groups=new Map();
+  c.querySelectorAll('[data-ed-a]').forEach(a=>{const p=a.parentNode;if(!groups.has(p))groups.set(p,[]);groups.get(p).push(a)});
+  for(const as of groups.values()){
+    const marks=as.map(a=>{const m=document.createComment('');a.before(m);return m});
+    const sorted=[...as].sort((x,y)=>key(x)-key(y));
+    marks.forEach((m,i)=>m.replaceWith(sorted[i]));
+  }
+  return groups.size;
+}
+const grpMsg=n=>n>1?` Les liens sont répartis dans ${n} groupes du SVG : l'ordre est respecté à l'intérieur de chaque groupe, puis d'un groupe à l'autre dans l'ordre du fichier.`:'';
 const dupMsg=d=>d.length?` Attention : département(s) lié(s) plusieurs fois (${d.join(', ')}) — l'id n'est posé que sur le premier.`:'';
 const outName=()=>fname.replace(/\.svg$/i,'')+'-liens.svg';
 
@@ -348,19 +372,19 @@ $('#save').onclick=async()=>{
   if(!svg)return;
   const r=build();
   if(dl){
-    try{await dl.save({filename:outName(),data:r.code});say('SVG enregistré : '+outName()+dupMsg(r.dups));return}
+    try{await dl.save({filename:outName(),data:r.code});say('SVG enregistré : '+outName()+dupMsg(r.dups)+grpMsg(r.ng));return}
     catch(err){if(err&&err.code==='declined')return}
   }
   try{
     const url=URL.createObjectURL(new Blob([r.code],{type:'image/svg+xml'}));
     const a=document.createElement('a');a.href=url;a.download=outName();document.body.append(a);a.click();a.remove();
     setTimeout(()=>URL.revokeObjectURL(url),4000);
-    say('Téléchargement lancé : '+outName()+'. Si rien ne se passe, utilise « Copier le code ».'+dupMsg(r.dups));
+    say('Téléchargement lancé : '+outName()+'. Si rien ne se passe, utilise « Copier le code ».'+dupMsg(r.dups)+grpMsg(r.ng));
   }catch(e){say('Téléchargement impossible ici : utilise « Copier le code ».')}
 };
 $('#copy').onclick=async()=>{
   if(!svg)return;const r=build(),code=r.code;
-  try{await navigator.clipboard.writeText(code);say('Code copié : colle-le dans un fichier .svg.'+dupMsg(r.dups))}
+  try{await navigator.clipboard.writeText(code);say('Code copié : colle-le dans un fichier .svg.'+dupMsg(r.dups)+grpMsg(r.ng))}
   catch(e){$('#outbox').hidden=false;$('#outbox').open=true;$('#out').value=code;$('#out').select();say('Copie bloquée : sélectionne le code ci-dessous.')}
 };
 
@@ -375,8 +399,6 @@ paste.addEventListener('input',parseLinks);
 let saved=null;try{saved=localStorage.getItem('lier-svg-liens')}catch(e){}
 paste.value=saved||DEMO_LINKS;
 loadSVG(DEMO,'exemple.svg');parseLinks();
-
-(async()=>{try{dl=window.claude&&await window.claude.use('downloads')}catch(e){dl=null}})();
 }
 </script>
 </body>
